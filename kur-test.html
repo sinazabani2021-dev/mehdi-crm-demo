@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>آزمایش دسترسی به نرخ ارز</title>
+<!-- İran'dan VPN'siz: kur kaynakları telefonda açılıyor mu, kaç ms, fiyat kaç dakikalık? Sonuç hiçbir yere gönderilmez; kişi kopyalayıp yollar. Paneldeki adreslerle aynı: src/data/rates.ts -->
+<style>
+:root{color-scheme:light dark;--bg:#f3f6f5;--card:#fff;--ink:#16211f;--mute:#5c6a67;--line:#dfe6e4;--accent:#0f766e;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#101413;--card:#1a1f1e;--ink:#e8eeec;--mute:#a0aeab;--line:#2c3432;--accent:#2dd4bf;--bad:#ff8a7a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Vazirmatn,Tahoma,sans-serif}
+main{max-width:30rem;margin:auto;padding:1.5rem 1rem 3rem}h1{font-size:1.25rem;margin:0 0 .25rem}p{margin:.25rem 0 1rem;color:var(--mute);font-size:.9rem}
+button{width:100%;min-height:3rem;border:0;border-radius:1rem;background:var(--accent);color:var(--card);font:inherit;font-weight:700;margin-bottom:1rem}button:disabled{opacity:.6}
+ul{list-style:none;margin:0 0 1rem;padding:0;background:var(--card);border:1px solid var(--line);border-radius:1.25rem}
+li{display:flex;gap:.75rem;justify-content:space-between;align-items:baseline;padding:.75rem 1rem;border-top:1px solid var(--line)}li:first-child{border:0}
+.ok{color:var(--accent);font-weight:700}.no{color:var(--bad);font-weight:700}small{color:var(--mute)}[hidden]{display:none}
+</style>
+</head>
+<body><main>
+<h1>آزمایش دسترسی به نرخ ارز</h1>
+<p>لطفاً VPN را خاموش و سپس «شروع آزمایش» را انتخاب کنید. اگر ممکن است یک بار با اینترنت همراه و یک بار با وای‌فای آزمایش کنید و هر دو نتیجه را بفرستید.</p>
+<button id="go">شروع آزمایش</button>
+<ul id="out" hidden></ul>
+<button id="copy" hidden>کپی نتیجه</button>
+<p id="msg" role="status"></p>
+</main>
+<script>
+const latin = (s) => s.replace(/[۰-۹]/g, (c) => c.charCodeAt(0) - 0x6f0)
+// tgju eski fiyata bugünün damgasını vurabiliyor: gerçek zaman `t` alanında (saat ya da «۱ دی» gibi gün).
+const at = (r) => { const t = latin(r.t); return /^\d{1,2}:/.test(t) ? r.updated_at.split(' ')[0] + 'T' + t.padStart(8, '0') + '+03:30' : r.t }
+const S = [
+  ['tgju', 'https://api.tgju.org/v1/widget/tmp?keys=137203,137205,137206,137225', (j) => { const r = j.response.indicators.find((x) => x.name === 'price_dollar_rl'); return [+r.p / 10, at(r)] }],
+  ['GitHub', 'https://raw.githubusercontent.com/iran-market/iran-market.github.io/main/data/popular.json', (j) => { const r = j.data.find((x) => x.symbol === 'USD_IRR_FREE'); return [r.price, r.timestamp] }],
+  ['priceto.day', 'https://api.priceto.day/v1/latest/irr/usd', (j) => [j.price / 10, j.time]],
+  ['Frankfurter', 'https://api.frankfurter.dev/v2/rates?base=USD&quotes=EUR,TRY,AED', (j) => [null, j[0].date]],
+]
+const $ = (id) => document.getElementById(id), n = (x) => x.toLocaleString('fa-IR'), TRIES = 3
+let report = ''
+async function once([, url, read]) {
+  const t = performance.now(), ms = () => Math.round(performance.now() - t)
+  try {
+    const r = await fetch(url, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(10000) })
+    if (!r.ok) return { ms: ms(), why: 'HTTP ' + r.status }
+    const [price, at] = read(await r.json())
+    return { ok: true, ms: ms(), price, age: Number.isFinite(Date.parse(at)) ? Math.round((Date.now() - Date.parse(at)) / 60000) + ' min old' : 'last day: ' + at }
+  } catch (e) { return { ms: ms(), why: e.name === 'TimeoutError' ? 'timeout' : e.name } }
+}
+$('go').onclick = async () => {
+  $('go').disabled = true; $('copy').hidden = true; $('msg').textContent = 'در حال آزمایش…'
+  $('out').hidden = false; $('out').replaceChildren()
+  const lines = [new Date().toISOString() + ' · ' + (navigator.connection?.effectiveType ?? '-') + ' · ' + Intl.DateTimeFormat().resolvedOptions().timeZone]
+  await Promise.all(S.map(async (s) => {
+    const li = document.createElement('li'), name = document.createElement('bdi'), res = document.createElement('span')
+    name.textContent = s[0]; res.textContent = '…'; li.append(name, res); $('out').append(li)
+    const xs = []; for (let i = 0; i < TRIES; i++) xs.push(await once(s))
+    const ok = xs.filter((x) => x.ok), last = ok.at(-1), ms = ok.length ? Math.round(ok.reduce((a, x) => a + x.ms, 0) / ok.length) : 0
+    res.className = ok.length ? 'ok' : 'no'
+    res.textContent = ok.length ? `باز شد ${n(ok.length)} از ${n(TRIES)}` : 'باز نشد'
+    const d = document.createElement('small'); d.textContent = ok.length ? ` ${n(ms)} میلی‌ثانیه` : ` ${xs[0].why}`; res.append(d)
+    lines.push(`${s[0]}: ${ok.length}/${TRIES}` + (last ? ` · ${ms} ms` + (last.price ? ` · ${last.price} T · ${last.age}` : '') : '') + (ok.length < TRIES ? ' · ' + xs.filter((x) => !x.ok).map((x) => x.why + ' ' + x.ms + 'ms').join(', ') : ''))
+  }))
+  report = lines.join('\n'); $('go').disabled = false; $('copy').hidden = false; $('msg').textContent = 'تمام شد. نتیجه را کپی کنید و بفرستید.'
+}
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(report); $('msg').textContent = 'نتیجه کپی شد.' }
+  catch { $('msg').textContent = report; $('msg').style.whiteSpace = 'pre-wrap'; $('msg').dir = 'ltr' }
+}
+</script>
+</body></html>
